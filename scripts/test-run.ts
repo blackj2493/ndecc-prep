@@ -139,3 +139,33 @@ assert.equal(cs.find((x) => x.id === 'boxSeat')!.rated, 0);
 }
 
 console.log('all run/stat/checklist/progress checks passed; forecast', ov.forecastSec / 60, 'min');
+
+// Exam clock: 8:30 start, 240 min sessions, 30 min break.
+{
+  let r = R.createRun('mock', 'Clock', plan, DEFAULT_SETTINGS, set.id);
+  const t0 = 5_000_000;
+  const H = 3600000;
+  assert.equal(R.fmtTimeOfDay(R.examClockMs(r, t0)), '8:30 AM');
+  const slots = R.plannedSlotsMs(r);
+  assert.equal(R.fmtSlot(slots[0].start, slots[0].end), '8:30 – 9:10 AM');
+  r = R.startRun(r, t0);
+  assert.equal(R.fmtTimeOfDay(R.examClockMs(r, t0 + 12 * M), true), '8:42:00 AM');
+  const sl = R.projectSlotMs(r, R.currentItem(r)!, t0 + 12 * M);
+  assert.equal(R.fmtSlot(sl.start, sl.end), '8:30 – 9:10 AM');
+  assert.equal(R.fmtSlot(R.sessionClockStartMs(r, 0), R.sessionClockStartMs(r, 0) + 4 * H), '8:30 AM – 12:30 PM');
+  // A 5 min pause stops the exam clock.
+  r = R.pauseRun(r, t0 + 12 * M);
+  r = R.resumeRun(r, t0 + 17 * M);
+  assert.equal(R.fmtTimeOfDay(R.examClockMs(r, t0 + 20 * M)), '8:45 AM');
+  // Break 10 min into it shows 12:40 PM; an early end jumps to 1:00 PM.
+  r = R.startBreak(r, t0 + 20 * M);
+  assert.equal(R.fmtTimeOfDay(R.examClockMs(r, t0 + 30 * M)), '12:40 PM');
+  r = R.endBreak(r, t0 + 30 * M);
+  assert.equal(R.fmtTimeOfDay(R.examClockMs(r, t0 + 30 * M)), '1:00 PM');
+  // A custom start: a 4 min project from 8:26 ends at 8:30.
+  let s1 = R.createRun('single', 'One', [{ reqId: 'endo', tooth: '', surface: '', targetMin: 4 }], DEFAULT_SETTINGS);
+  s1 = { ...s1, clockStartMin: 8 * 60 + 26 };
+  const p1 = R.plannedSlotsMs(s1)[0];
+  assert.equal(R.fmtSlot(p1.start, p1.end), '8:26 – 8:30 AM');
+}
+console.log('exam clock ok');

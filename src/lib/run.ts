@@ -1,5 +1,7 @@
 import type { ActiveRun, Attempt, ReqId, RunItem, RunRecord, Settings } from './types';
 
+export const DEFAULT_CLOCK_START = 8 * 60 + 30;
+
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 export interface PlanItem {
@@ -45,6 +47,8 @@ export function createRun(
     examMs: 0,
     breakStartedAt: null,
     startedAt: null,
+    clockStartMin: settings.examStartMin ?? DEFAULT_CLOCK_START,
+    examClock: settings.examClock ?? true,
     firedAlerts: [],
     alertCfg: {
       projectWarnings: settings.projectWarnings,
@@ -162,6 +166,67 @@ export function endBreak(run: ActiveRun, now: number): ActiveRun {
 
 export function finishRun(run: ActiveRun, now: number): ActiveRun {
   return { ...fold(run, now), phase: 'finished' };
+}
+
+// ---- Exam clock ----
+// The exam clock maps the run onto the time of day of the real exam: session 1 starts at
+// clockStartMin, each later session starts after the session before it and the break. A pause
+// stops the exam clock. An early end of the break jumps the clock to the next session start.
+
+/** Time of day (ms after midnight) when session i starts on the exam clock. */
+export function sessionClockStartMs(run: ActiveRun, i: number): number {
+  let min = run.clockStartMin ?? DEFAULT_CLOCK_START;
+  for (let j = 0; j < i && j < run.sessions.length; j++) min += run.sessions[j].minutes + run.breakMinutes;
+  return min * 60000;
+}
+
+/** The exam clock now, in ms after midnight. */
+export function examClockMs(run: ActiveRun, now: number): number {
+  const start = sessionClockStartMs(run, run.sessionIndex);
+  if (run.phase === 'break' && run.breakStartedAt != null)
+    return start + sessionLengthMs(run) + (now - run.breakStartedAt);
+  if (run.phase === 'ready') return start;
+  return start + sessionElapsedMs(run, now);
+}
+
+/** The current project's slot on the exam clock: start and target end, in ms after midnight. */
+export function projectSlotMs(run: ActiveRun, item: RunItem, now: number): { start: number; end: number } {
+  const start = examClockMs(run, now) - itemElapsedMs(run, item, now);
+  return { start, end: start + item.targetSec * 1000 };
+}
+
+/** Planned slots for the pending items if each takes its target. A project that would start after
+ *  the session end moves to the start of the next session. */
+export function plannedSlotsMs(run: ActiveRun): { key: string; start: number; end: number }[] {
+  let si = run.sessionIndex;
+  let t = sessionClockStartMs(run, si) + (run.phase === 'ready' ? 0 : run.sessionMs);
+  const out: { key: string; start: number; end: number }[] = [];
+  for (const it of run.items.filter((i) => i.status === 'pending')) {
+    const sessEnd = sessionClockStartMs(run, si) + (run.sessions[si]?.minutes ?? 0) * 60000;
+    if (t >= sessEnd && si < run.sessions.length - 1) t = sessionClockStartMs(run, ++si);
+    out.push({ key: it.key, start: t, end: t + it.targetSec * 1000 });
+    t += it.targetSec * 1000;
+  }
+  return out;
+}
+
+/** "8:26 AM" or, with seconds, "8:26:05". Input is ms after midnight; it wraps past 24 h. */
+export function fmtTimeOfDay(ms: number, seconds = false, ampm = true): string {
+  const day = 24 * 3600 * 1000;
+  const s = Math.floor((((ms % day) + day) % day) / 1000);
+  const h24 = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const h = h24 % 12 || 12;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${h}:${pad(m)}${seconds ? ':' + pad(s % 60) : ''}${ampm ? (h24 < 12 ? ' AM' : ' PM') : ''}`;
+}
+
+/** "8:26 – 8:30 AM", or "11:50 AM – 12:30 PM" when the half of the day changes. */
+export function fmtSlot(start: number, end: number): string {
+  const pm = (ms: number) => Math.floor((((ms % 86400000) + 86400000) % 86400000) / 43200000);
+  return pm(start) === pm(end)
+    ? `${fmtTimeOfDay(start, false, false)} – ${fmtTimeOfDay(end)}`
+    : `${fmtTimeOfDay(start)} – ${fmtTimeOfDay(end)}`;
 }
 
 export interface RunAlert {

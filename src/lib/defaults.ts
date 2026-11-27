@@ -80,6 +80,8 @@ export const DEFAULT_SETTINGS: Settings = {
   halfwayAlert: true,
   endAlert: true,
   sessionWarnings: [30, 10],
+  examStartMin: 8 * 60 + 30,
+  examClock: true,
 };
 
 /** From the 2026 NDECC Protocol, pages 13-14. Two errors per session are allowed; three fail. */

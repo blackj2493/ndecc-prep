@@ -12,13 +12,20 @@ import {
   computeAlerts,
   currentItem,
   doLater,
+  DEFAULT_CLOCK_START,
   endBreak,
+  examClockMs,
   finishRun,
+  fmtSlot,
+  fmtTimeOfDay,
   itemElapsedMs,
   markRestart,
   pauseRun,
+  plannedSlotsMs,
+  projectSlotMs,
   resumeRun,
   runToRecords,
+  sessionClockStartMs,
   sessionElapsedMs,
   sessionLengthMs,
   skipCurrent,
@@ -82,6 +89,28 @@ function Small({ title, icon, onPress }: { title: string; icon: IconName; onPres
     >
       <Icon name={icon} color={C.text} size={18} />
       <Text style={{ color: C.text, fontSize: 12 }}>{title}</Text>
+    </Pressable>
+  );
+}
+
+function Step({ d, onPress }: { d: number; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={4}
+      style={({ pressed }) => ({
+        borderWidth: 1,
+        borderColor: '#333',
+        borderRadius: 10,
+        paddingVertical: 8,
+        paddingHorizontal: 10,
+        opacity: pressed ? 0.6 : 1,
+      })}
+    >
+      <Text style={{ color: C.text, fontSize: 15, fontVariant: ['tabular-nums'] }}>
+        {d > 0 ? '+' : '−'}
+        {Math.abs(d)}
+      </Text>
     </Pressable>
   );
 }
@@ -160,6 +189,11 @@ export default function RunScreen() {
   const sessLeft = sessLen - sessionElapsedMs(run, now);
   const isLastSession = run.sessionIndex >= run.sessions.length - 1;
   const sessionName = run.sessions[run.sessionIndex]?.name ?? 'Session';
+  const showClock = run.examClock !== false;
+  const clock = examClockMs(run, now);
+  const sessStartClock = sessionClockStartMs(run, run.sessionIndex);
+  const sessEndClock = sessStartClock + sessLen;
+  const toggleClock = () => setActiveRun({ ...run, examClock: !showClock });
 
   const save = () => {
     const { record, attempts } = runToRecords(run, Date.now());
@@ -233,13 +267,42 @@ export default function RunScreen() {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg, padding: 16, gap: 16 }}>
         {Header}
-        <ScrollView contentContainerStyle={{ gap: 6 }}>
-          {run.items.map((it, i) => (
-            <Text key={it.key} style={{ color: C.text, fontSize: 17 }}>
-              {i + 1}. {REQ_BY_ID[it.reqId].short} · {it.tooth} {it.surface} ·{' '}
-              <Text style={{ color: C.muted }}>{Math.round(it.targetSec / 60)} min</Text>
+        <View style={{ backgroundColor: C.panel, borderRadius: 14, padding: 12, gap: 8 }}>
+          <Text style={{ color: C.muted, fontSize: 14 }}>The exam clock starts at</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            {[-5, -1].map((d) => (
+              <Step key={d} d={d} onPress={() => setActiveRun({ ...run, clockStartMin: (run.clockStartMin ?? DEFAULT_CLOCK_START) + d })} />
+            ))}
+            <Text style={{ color: C.text, fontSize: 28, fontWeight: '300', flex: 1, textAlign: 'center', fontVariant: ['tabular-nums'] }}>
+              {fmtTimeOfDay(sessionClockStartMs(run, 0))}
             </Text>
-          ))}
+            {[1, 5].map((d) => (
+              <Step key={d} d={d} onPress={() => setActiveRun({ ...run, clockStartMin: (run.clockStartMin ?? DEFAULT_CLOCK_START) + d })} />
+            ))}
+          </View>
+          {run.kind === 'mock' && (
+            <Text style={{ color: C.muted, fontSize: 13 }}>
+              {run.sessions
+                .map((x, i) => `${x.name} ${fmtSlot(sessionClockStartMs(run, i), sessionClockStartMs(run, i) + x.minutes * 60000)}`)
+                .join(' · ')}
+            </Text>
+          )}
+        </View>
+        <ScrollView contentContainerStyle={{ gap: 6 }}>
+          {(() => {
+            const slots = new Map(plannedSlotsMs(run).map((x) => [x.key, x]));
+            return run.items.map((it, i) => {
+              const sl = slots.get(it.key);
+              return (
+                <Text key={it.key} style={{ color: C.text, fontSize: 17 }}>
+                  {i + 1}. {REQ_BY_ID[it.reqId].short} · {it.tooth} {it.surface} ·{' '}
+                  <Text style={{ color: C.muted }}>
+                    {Math.round(it.targetSec / 60)} min{sl ? ` · ${fmtSlot(sl.start, sl.end)}` : ''}
+                  </Text>
+                </Text>
+              );
+            });
+          })()}
         </ScrollView>
         <Big title="Start" icon="play.fill" color={C.accent} onPress={() => set(startRun)} />
       </SafeAreaView>
@@ -268,13 +331,20 @@ export default function RunScreen() {
         {Header}
         {Banner}
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-          <Text style={{ color: C.muted, fontSize: 20 }}>Break</Text>
-          <Text
-            adjustsFontSizeToFit
-            numberOfLines={1}
-            style={{ color: left < 0 ? C.bad : C.text, fontSize: 120, fontWeight: '200', fontVariant: ['tabular-nums'] }}
-          >
-            {fmtClock(left, false)}
+          <Text style={{ color: C.muted, fontSize: 20 }}>
+            Break{showClock ? ` · ${fmtSlot(sessEndClock, sessEndClock + run.breakMinutes * 60000)}` : ''}
+          </Text>
+          <Pressable onPress={toggleClock}>
+            <Text
+              adjustsFontSizeToFit
+              numberOfLines={1}
+              style={{ color: left < 0 ? C.bad : C.text, fontSize: 120, fontWeight: '200', fontVariant: ['tabular-nums'] }}
+            >
+              {showClock ? fmtTimeOfDay(clock, true, false) : fmtClock(left, false)}
+            </Text>
+          </Pressable>
+          <Text style={{ color: C.muted, fontSize: 16, fontVariant: ['tabular-nums'] }}>
+            {showClock ? `${left < 0 ? '+' + fmtClock(-left, false) + ' over' : fmtClock(left, false) + ' left'} · tap to swap` : 'Tap to show the exam clock'}
           </Text>
           {cur && (
             <Text style={{ color: C.muted, fontSize: 16 }}>
@@ -295,6 +365,8 @@ export default function RunScreen() {
   const pct = target ? Math.min(1, elapsed / target) : 0;
   const tone = left < 0 ? C.bad : left < 5 * 60000 ? C.warn : C.text;
   const upcoming = run.items.filter((i) => i.status === 'pending');
+  const slot = cur ? projectSlotMs(run, cur, now) : null;
+  const timerText = left < 0 ? '+' + fmtClock(-left, false) : fmtClock(left, false);
 
   const Project = cur && (
     <View style={{ flex: wide ? 3 : undefined, backgroundColor: C.panel, borderRadius: 18, padding: 16, gap: 6, justifyContent: 'center' }}>
@@ -305,17 +377,25 @@ export default function RunScreen() {
           {cur.tooth} {cur.surface}
         </Text>
       </Text>
-      <Text
-        adjustsFontSizeToFit
-        numberOfLines={1}
-        style={{ color: tone, fontSize: wide ? 130 : 96, fontWeight: '200', fontVariant: ['tabular-nums'] }}
-      >
-        {left < 0 ? '+' + fmtClock(-left, false) : fmtClock(left, false)}
-      </Text>
+      {showClock && slot && (
+        <Text style={{ color: C.text, fontSize: 18, fontVariant: ['tabular-nums'] }}>
+          Slot {fmtSlot(slot.start, slot.end)}
+        </Text>
+      )}
+      <Pressable onPress={toggleClock}>
+        <Text
+          adjustsFontSizeToFit
+          numberOfLines={1}
+          style={{ color: tone, fontSize: wide ? 130 : 96, fontWeight: '200', fontVariant: ['tabular-nums'] }}
+        >
+          {showClock ? fmtTimeOfDay(clock, true, false) : timerText}
+        </Text>
+      </Pressable>
       <View style={{ height: 8, backgroundColor: '#2A2A2E', borderRadius: 4 }}>
         <View style={{ height: 8, width: `${pct * 100}%`, backgroundColor: tone, borderRadius: 4 }} />
       </View>
       <Text style={{ color: C.muted, fontSize: 15, fontVariant: ['tabular-nums'] }}>
+        {showClock ? `Timer ${timerText} · ` : ''}
         {left < 0 ? 'Over target' : 'Left of target'} · spent {fmtClock(elapsed, false)} of {Math.round(cur.targetSec / 60)} min
         {cur.repeats ? ` · ${cur.repeats} restart${cur.repeats > 1 ? 's' : ''}` : ''}
         {paused ? ' · PAUSED' : ''}
@@ -328,6 +408,7 @@ export default function RunScreen() {
       <View style={{ backgroundColor: C.panel, borderRadius: 18, padding: 14, gap: 2 }}>
         <Text style={{ color: C.muted, fontSize: 13 }}>
           {run.kind === 'mock' ? `${sessionName} session${isLastSession ? ' (last)' : ''}` : 'Time left in this run'}
+          {showClock ? ` · ${fmtSlot(sessStartClock, sessEndClock)}` : ''}
         </Text>
         <Text
           style={{

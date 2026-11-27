@@ -56,6 +56,10 @@ export interface Settings {
   endAlert: boolean;
   /** Minutes before a session ends that trigger a warning. */
   sessionWarnings: number[];
+  /** Time of day the first session starts, in minutes after midnight. Default 8:30 AM (510). */
+  examStartMin?: number;
+  /** Show the exam clock (time of day) as the big number. Default on. */
+  examClock?: boolean;
 }
 
 export type Grade = 'C' | 'MC' | 'NC';
@@ -165,6 +169,10 @@ export interface ActiveRun {
   examMs: number;
   breakStartedAt: number | null;
   startedAt: number | null;
+  /** Exam-clock time of day at the start of the first session, in minutes after midnight. */
+  clockStartMin?: number;
+  /** Big number shows the exam clock (true) or the stopwatch (false). */
+  examClock?: boolean;
   firedAlerts: string[];
   /** Copied from settings when the run starts, so later edits do not change a live run. */
   alertCfg: Pick<Settings, 'projectWarnings' | 'halfwayAlert' | 'endAlert' | 'sessionWarnings'>;
